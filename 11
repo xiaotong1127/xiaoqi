@@ -1,0 +1,325 @@
+import requests
+import json
+import time
+import random
+import hashlib
+import uuid
+from urllib.parse import quote
+from fake_useragent import UserAgent
+
+
+class UltimateMiguCrawler:
+    def __init__(self):
+        self.channels = ["0140210", "0146951", "0148952", "0147021", "0148091"]
+        self.session = requests.Session()
+        self.ua = UserAgent()
+        self.max_retries = 3
+        self.last_request_time = 0
+
+        # 初始化基础请求头
+        self.session.headers.update({
+            'Accept': 'application/json, text/plain, */*',
+            'Accept-Language': 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7',
+            'Accept-Encoding': 'gzip, deflate, br',
+            'Connection': 'keep-alive',
+            'Cache-Control': 'no-cache',
+            'Pragma': 'no-cache'
+        })
+
+    def generate_device_fingerprint(self):
+        """生成高级设备指纹"""
+        android_versions = ["10", "11", "12", "13"]
+        device_models = ["MI 9", "MI 10", "Redmi K40", "Pixel 6"]
+        return {
+            'deviceId': f"d{random.randint(100000000000000, 999999999999999)}",
+            'mac': ':'.join(f"{random.randint(0, 255):02x}" for _ in range(6)),
+            'androidId': f"a{random.randint(1000000000000000, 9999999999999999)}",
+            'imei': f"86{random.randint(100000000000, 999999999999)}",
+            'model': random.choice(device_models),
+            'androidVersion': random.choice(android_versions),
+            'screenResolution': f"{random.randint(1080, 1440)}x{random.randint(1920, 2560)}",
+            'cpuCore': str(random.choice([4, 6, 8])),
+            'ram': f"{random.choice([4, 6, 8, 12])}GB",
+            'storage': f"{random.choice([64, 128, 256])}GB",
+            'appVersion': f"8.{random.randint(0, 9)}.{random.randint(0, 9)}"
+        }
+
+    def get_dynamic_headers(self):
+        """生成动态请求头"""
+        fingerprint = self.generate_device_fingerprint()
+        timestamp = str(int(time.time() * 1000))
+
+        return {
+            'User-Agent': self.ua.chrome,
+            'X-Device-Info': json.dumps(fingerprint),
+            'X-Request-ID': str(uuid.uuid4()),
+            'X-Client-TraceId': hashlib.md5(timestamp.encode()).hexdigest(),
+            'X-Timestamp': timestamp,
+            'X-Signature': hashlib.sha256(f"migu_{timestamp}_{fingerprint['deviceId']}".encode()).hexdigest(),
+            'channel': random.choice(self.channels),
+            'subchannel': random.choice(self.channels),
+            'X-Real-IP': f'{random.randint(1, 255)}.{random.randint(1, 255)}.{random.randint(1, 255)}.{random.randint(1, 255)}',
+            'X-Forwarded-For': f'{random.randint(1, 255)}.{random.randint(1, 255)}.{random.randint(1, 255)}.{random.randint(1, 255)}',
+            'Referer': 'https://music.migu.cn/v3/music/player',
+            'Origin': 'https://music.migu.cn',
+            'IMEI': fingerprint['imei'],
+            'IMSI': fingerprint['imei'],
+            'uid': str(random.randint(10000000000, 99999999999)),
+            'logId': f'migu_{random.randint(100000, 999999)}',
+            'version': fingerprint['appVersion'],
+            'ua': 'Android_migu',
+            'mgm-Network-type': random.choice(['01', '02', '03']),
+            'mgm-Network-standard': random.choice(['01', '02', '03']),
+            'mgm-network-operators': random.choice(['01', '02']),
+            'location-data': f'{random.uniform(20, 40):.6f},{random.uniform(100, 120):.6f}'
+        }
+
+    def generate_signature(self, params):
+        """生成请求签名"""
+        timestamp = str(int(time.time() * 1000))
+        nonce = str(random.randint(100000, 999999))
+        sorted_params = sorted(params.items(), key=lambda x: x[0])
+        param_str = '&'.join([f'{k}={v}' for k, v in sorted_params])
+        signature = hashlib.sha256(f"migu_{timestamp}_{nonce}_{param_str}".encode()).hexdigest()
+        return timestamp, nonce, signature
+
+    def _request(self, method, url, **kwargs):
+        """智能请求方法"""
+        for attempt in range(self.max_retries):
+            try:
+                # 智能延迟控制
+                self._rate_limit()
+
+                # 动态更新请求头
+                kwargs['headers'] = kwargs.get('headers', self.get_dynamic_headers())
+
+                # 随机更换请求特征
+                if attempt > 0:
+                    self._rotate_request_features()
+
+                resp = self.session.request(
+                    method,
+                    url,
+                    timeout=15,
+                    **kwargs
+                )
+
+                # 检查反爬
+                if self._detect_anti_crawler(resp):
+                    print(f'触发反爬机制，第{attempt + 1}次尝试更换策略...')
+                    self._evade_anti_crawler()
+                    continue
+
+                return resp
+            except Exception as e:
+                if attempt == self.max_retries - 1:
+                    raise
+                print(f'请求失败: {str(e)[:100]}..., 第{attempt + 1}次重试...')
+                time.sleep(2 ** attempt)
+
+    def _rate_limit(self):
+        """请求速率控制"""
+        elapsed = time.time() - self.last_request_time
+        min_delay = 3 if random.random() > 0.3 else 6  # 30%概率增加延迟
+        if elapsed < min_delay:
+            time.sleep(min_delay - elapsed + random.uniform(0.5, 1.5))
+        self.last_request_time = time.time()
+
+    def _rotate_request_features(self):
+        """轮换请求特征"""
+        # 更换设备指纹
+        new_headers = self.get_dynamic_headers()
+        self.session.headers.update(new_headers)
+
+        # 随机清空cookies
+        if random.random() > 0.7:
+            self.session.cookies.clear()
+
+    def _detect_anti_crawler(self, response):
+        """检测反爬机制"""
+        if response is None:
+            return True
+        if response.status_code in [403, 429, 503]:
+            return True
+
+        try:
+            data = response.json()
+            if data.get('code') not in ('000000', '200', '0'):
+                return True
+            if 'url' in data and not data['url']:  # 空数据可能是反爬
+                return True
+        except:
+            pass
+        return False
+
+    def _evade_anti_crawler(self):
+        """反反爬策略"""
+        # 1. 深度更换设备特征
+        self.session.headers.update({
+            'X-New-Device': '1',
+            'X-Device-Info': json.dumps(self.generate_device_fingerprint())
+        })
+
+        # 2. 长时间延迟
+        self._smart_delay(2)  # 使用最大延迟
+
+        # 3. 切换用户会话
+        self.session = requests.Session()
+        self.session.headers.update(self.get_dynamic_headers())
+
+    def search_song(self, name):
+        """增强版歌曲搜索"""
+        params = {
+            "text": name,
+            "pageNo": 1,
+            "pageSize": 20,
+            "isCopyright": 1,
+            "sort": 1,
+            "searchSwitch": json.dumps({
+                "song": 1, "album": 0, "singer": 0,
+                "tagSong": 1, "mvSong": 0, "bestShow": 1
+            }, separators=(',', ':'))
+        }
+
+        # 添加签名参数
+        timestamp, nonce, signature = self.generate_signature(params)
+        params.update({
+            'timestamp': timestamp,
+            'nonce': nonce,
+            'signature': signature
+        })
+
+        resp = self._request('GET', "https://c.musicapp.migu.cn/v1.0/content/search_all.do", params=params)
+        data = resp.json()
+
+        print("\n=== 搜索响应 ===")
+        print(json.dumps(data, ensure_ascii=False, indent=2)[:500])
+
+        songs = []
+        for item in data.get('songResultData', {}).get('result', []):
+            song = {
+                "contentId": item.get("contentId"),
+                "name": item.get("name"),
+                "singer": item.get("singers", [{}])[0].get("name", "未知歌手"),
+                "copyrightId": item.get("copyrightId"),
+                "albumId": item.get("albumId"),
+                "resourceType": item.get("resourceType", "2")
+            }
+            songs.append(song)
+        return songs
+
+    def get_play_url(self, song_info):
+        """终极版播放URL获取方法"""
+        for retry in range(3):  # 音质优先级
+            for channel in [random.choice(self.channels) for _ in range(3)]:  # 渠道切换
+                try:
+                    # 更复杂的参数加密
+                    params = {
+                        "copyrightId": song_info['copyrightId'],
+                        "contentId": song_info['contentId'],
+                        "resourceType": song_info['resourceType'],
+                        "albumId": song_info['albumId'],
+                        "netType": "01",
+                        "toneFlag": ["PQ", "HQ", "SQ"][retry],
+                        "channel": channel,
+                        "subchannel": channel
+                    }
+
+                    # 生成签名
+                    timestamp, nonce, signature = self.generate_signature(params)
+                    params.update({
+                        'timestamp': timestamp,
+                        'nonce': nonce,
+                        'signature': signature
+                    })
+
+                    # 带完整设备指纹的headers
+                    headers = self.get_dynamic_headers()
+                    headers.update({
+                        'channel': channel,
+                        'subchannel': channel
+                    })
+
+                    # 更智能的请求控制
+                    self._smart_delay(retry)
+
+                    resp = self._request(
+                        'GET',
+                        "https://c.musicapp.migu.cn/MIGUM3.0/strategy/listen-url/v2.3",
+                        params=params,
+                        headers=headers
+                    )
+
+                    data = resp.json()
+                    if data.get('url'):
+                        return data['url'][0]['url']
+
+                except Exception as e:
+                    print(f'尝试失败: {str(e)[:100]}...')
+                    continue
+
+        raise ValueError("所有获取方式均失败")
+
+    def _smart_delay(self, retry_count):
+        """智能延迟策略"""
+        base_delay = [3, 5, 8][retry_count]  # 随重试次数增加延迟
+        jitter = random.uniform(0.8, 1.2)  # 随机抖动
+        time.sleep(base_delay * jitter)
+
+    def download_song(self, song_info):
+        """终极版下载功能"""
+        try:
+            play_url = self.get_play_url(song_info)
+            print(f"\n获取成功: {play_url[:60]}...")
+
+            # 下载歌曲
+            mp3_res = self._request('GET', play_url, timeout=30)
+            if mp3_res.status_code == 200:
+                return mp3_res.content
+            else:
+                raise ValueError(f"下载失败，状态码: {mp3_res.status_code}")
+
+        except Exception as e:
+            print(f"下载失败: {e}")
+            return None
+
+
+# 使用示例
+if __name__ == '__main__':
+    crawler = UltimateMiguCrawler()
+
+    while True:
+        song_name = input('\n请输入歌曲名称（输入q退出）: ').strip()
+        if song_name.lower() == 'q':
+            break
+
+        print('\n正在搜索歌曲...')
+        try:
+            songs = crawler.search_song(song_name)
+
+            if not songs:
+                print('未找到相关歌曲')
+                continue
+
+            print('\n搜索结果:')
+            for i, song in enumerate(songs[:5], 1):
+                print(f'{i}. {song["name"]} - {song["singer"]}')
+
+            choice = input('请选择要下载的歌曲编号（默认1）: ').strip()
+            try:
+                selected = songs[int(choice) - 1] if choice else songs[0]
+            except:
+                selected = songs[0]
+
+            print(f'\n正在获取 {selected["name"]} 的播放地址...')
+            try:
+                mp3_data = crawler.download_song(selected)
+                if mp3_data:
+                    filename = f"{selected['name']} - {selected['singer']}.mp3"
+                    with open(filename, 'wb') as f:
+                        f.write(mp3_data)
+                    print(f'成功下载: {filename}')
+            except Exception as e:
+                print(f'\n获取失败: {e}')
+        except Exception as e:
+            print(f'\n搜索失败: {e}')
